@@ -1,0 +1,8 @@
+# Zvezda 运行依赖 / runtime dependencies
+numpy>=1.20
+scipy>=1.6
+matplotlib>=3.4
+
+# 可选：GUI 现代主题，缺失时自动回退系统主题
+# Optional: modern GUI theme, falls back to the system theme when absent
+# sv-ttk>=2.5

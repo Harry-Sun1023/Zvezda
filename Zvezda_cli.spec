@@ -1,16 +1,29 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Diagnostic / CLI console build of Zvezda (console=True -> captures stdout)
+# Diagnostic / CLI console build of Zvezda (console=True -> captures stdout).
 # Based on Zvezda.spec; only name and console differ.
+# 构建: pyinstaller Zvezda_cli.spec
+
+import os
+
+from PyInstaller.utils.hooks import collect_data_files
+
+HERE = SPECPATH  # 本 spec 所在目录 / directory containing this spec
+
+# sv_ttk 主题资源 (可选依赖; 未安装时 collect_data_files 返回空列表)
+sv_ttk_datas = collect_data_files('sv_ttk')
 
 a = Analysis(
-    ['C:\\Users\\Lenovo\\Desktop\\Zvezda\\Zvezda.py'],
-    pathex=[],
+    [os.path.join(HERE, 'Zvezda.py')],
+    pathex=[HERE],
     binaries=[],
-    datas=[('C:\\Users\\Lenovo\\Desktop\\Zvezda\\opal_gn93_x70.npz', '.'), ('C:\\Users\\Lenovo\\Desktop\\Zvezda\\opal_gn93_x35.npz', '.'), ('C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\site-packages\\sv_ttk', 'sv_ttk')],
+    datas=[
+        (os.path.join(HERE, 'opal_gn93_x70.npz'), '.'),
+        (os.path.join(HERE, 'opal_gn93_x35.npz'), '.'),
+    ] + sv_ttk_datas,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=['C:\\Users\\Lenovo\\Desktop\\Zvezda\\zvezda_pyi_hook.py'],
+    runtime_hooks=[os.path.join(HERE, 'zvezda_pyi_hook.py')],
     excludes=[],
     noarchive=False,
     optimize=0,

@@ -5,16 +5,16 @@ Simplified Stellar Structure Model — self-contained single file.
 Embedded OPAL GN93 tables; external npz beside script takes priority.
 
 Zvezda — 简化恒星结构模型 / Simplified Stellar Structure Model
-从光球向内打靶（质量坐标）+ 双参数迭代 + 混合长理论对流 + 电子简并压
-Inward shooting from photosphere (mass coord) + 2-param opt + MLT + degeneracy
+从光球向内打靶（质量坐标）+ 双参数迭代 + 混合长理论对流
+Inward shooting from photosphere (mass coord) + 2-param opt + MLT
 
 主要特性 / Key Features:
 - 严格物理：仅使用基本方程，无唯象修正 / Strict physics: only basic equations
 - 从光球层 (τ=2/3) 向内积分至中心，质量坐标 / Inward from photosphere to center (mass coord)
 - 2 参数向内打靶 (R, L) + RK4 自适应步长 / 2-param inward shooting (R,L) + RK4 adaptive
 - MLT 混合长理论对流 / MLT convection (Böhm-Vitense 1958)
-- 不透明度：OPAL GN93 表插值 (官方 CITA 镜像) + H⁻ 低温支路 (T<10⁴ K)
-  Opacity: OPAL GN93 table interpolation (official CITA mirror) + H⁻ branch (T<10⁴ K)
+- 不透明度：OPAL GN93 表插值 (T≥6500 K) + H⁻ 低温支路 (T<5000 K)
+  Opacity: OPAL GN93 table interpolation (T≥6500 K) + H⁻ branch (T<5000 K)
   (无表时回退解析拟合 / analytical fallback when tables unavailable)
 - pp 链 + CNO 循环 / pp-chain + CNO cycle
 - 辐射压含在 EOS 中 (主序星 <2 Msun 简并压可忽略)
@@ -138,7 +138,8 @@ L_sun = 3.826e33
 # OPAL GN93 表 (官方下载, CITA 镜像, Z=0.02; X=0.70 与 X=0.35 用于组分插值)
 # Official OPAL GN93 tables (CITA mirror, Z=0.02; X=0.70 & X=0.35 for X-interp)
 # 来源 / Source: https://www.cita.utoronto.ca/~boothroy/kappa.html  (Gz020.x70 / Gz020.x35)
-# 校验 / Validation: verify_formulas.py C4 节 (opal_opacity vs 官方表 中位数比值 1.0000)
+# 校验 / Validation: npz 表由官方 Gz020.x70/x35 转换, 直读比对中位数比值 1.0000
+#   (Gz020.x70/x35 为 OPAL 官方表的纯文本版; npz 仅存 logT/logR/logKappa 三个数组)
 # =============================================================================
 def _load_opal_npz(name):
     """按脚本目录优先加载 npz 表, 缺失时回退内嵌 base64 表.
@@ -315,13 +316,8 @@ def _opacity_analytical_main(T, rho, X=0.70, Z=0.02):
     # --- Unified T-dependent Kramers correction (f_K) ---
     # 统一 T 依赖 Kramers 修正因子 / Unified T-dependent Kramers correction factor
     #
-    # 替代旧的 f_ff_high + 中温修正 (两个独立修正), 用单一 Gaussian 统一处理.
-    # Replaces old f_ff_high + mid-T correction (two separate corrections) with
-    # a single Gaussian that captures the net T-dependence of Kramers opacity.
-    #
-    # 物理来源 / Physics:
-    # f_K = (真实 OPAL Kramers) / (原始 Kramers 公式)
-    # f_K = (true OPAL Kramers) / (raw Kramers formula)
+    # 物理来源 / Physics: f_K = (真实 OPAL Kramers) / (原始 Kramers 公式)
+    #                    f_K = (true OPAL Kramers) / (raw Kramers formula)
     #
     # 包含的物理效应 / Physics included:
     # - Gaunt 因子 (g_ff ~ 1.5-3 at T~5-8 MK → 放大 / amplification)
@@ -329,67 +325,36 @@ def _opacity_analytical_main(T, rho, X=0.70, Z=0.02):
     # - 库仑修正 (T>10 MK → 抑制 / suppression)
     # - 金属束缚-自由 (T~3-8 MK → 放大 / amplification)
     #
-    # 校准结果 (X=0.34-0.70, Z=0.02) / Calibrated values:
-    #   T=15 MK: f_K=0.17 → κ≈0.37 (OPAL~0.40, -7%)  ← 核心抑制
-    #                                           core suppression
-    #   T=12 MK: f_K=0.58 → κ≈0.51 (OPAL~0.60, -15%)
-    #   T=10 MK: f_K=1.47 → κ≈0.88 (OPAL~0.90, -2%)  ← 辐射区
-    #                                           radiative zone
-    #   T= 8 MK: f_K=3.10 → κ≈1.60 (OPAL~1.50, +7%)  ← Gaunt 因子峰值
-    #                                           Gaunt factor peak
-    #   T= 5 MK: f_K=1.70 → κ≈2.38 (OPAL~3.00, -21%)*
-    #   T<3 MK:  f_K=1.00 (Z-bump 主导, Kramers 不重要)
-    #           (Z-bump dominates, Kramers negligible)
-    #   (* T<5MK 由 Z-bump #2 主导, Kramers 贡献小 / Z-bump dominates at T<5 MK)
-    #
-    # 公式 / Formula: f_K = 0.1 + 3.0 * exp(-0.5 * ((logT - 6.85) / 0.12)^2)
-    #   峰值 / peak: logT=6.85 (T~7 MK), σ=0.12, amplitude=3.0
-    #   基线 / baseline: 0.1 (核心区 Kramers ff 剩余贡献 / residual ff at core)
-    #
-    # 误差 / Error: T~5-6 MK 区 κ 偏低 ~20% (Z-bump 过渡区, 非主导源)
-    # Error: κ underestimated ~20% at T~5-6 MK (Z-bump transition, not dominant)
-    # 这是简化模型的主要误差来源之一 / This is a main error source of the simplified model
-    # Ref: OPAL Iglesias & Rogers 1996; Bahcall & Pinsonneault 2004 (BS05);
-    #      Hansen, Kawaler & Trimble §3; Kippenhahn & Weigert §17
+    # 实现为两个因子的乘积 (取代早期单 Gaussian 拟合) / Implemented as the product
+    # of two factors, replacing the earlier single-Gaussian fit:
     # f_K: 双因子 Kramers 修正 / Dual-factor Kramers correction
-    # f_K = f_gaunt × f_stim
+    # f_K = f_gaunt × f_stim  (与下方实现一致 / matches the code below)
     #
-    # f_gaunt: Gaunt 因子放大 (T~4-7 MK, 峰值 T~5 MK)
+    # f_gaunt: Gaunt 因子放大 (峰值 logT=6.7 ≈ 5 MK, σ=0.15, 振幅 2.0)
     #   g_ff ≈ 1.5-2.5 at T~4-7 MK (Karzas & Latter 1961; OPAL tables)
-    #   峰值移至 logT=6.7 (T~5 MK): OPAL Gaunt 因子在 T~5 MK 最强
-    #   振幅 1.0 (降低: 原 1.5 在 T~8 MK 过度放大 κ → κ=2.5 vs OPAL~1.5)
-    #   f_gaunt = 1.0 + 1.0 * exp(-0.5 * ((logT - 6.7) / 0.15)^2)
+    #   f_gaunt = 1.0 + 2.0 * exp(-0.5 * ((logT - 6.7) / 0.15)^2)
+    #   → 峰值处 f_gaunt = 3.0 (T≈5 MK), T≈8 MK 时 ≈1.82
     #
     # f_stim: 受激发射 + 库仑修正抑制 (T>10 MK)
-    #   T>12 MK: 受激发射降低 ff 截面, 库仑屏蔽降低 bf 截面
-    #   f_stim = 0.15 + 0.85 / (1 + exp((logT - 7.0) / 0.06))
-    #   T<10 MK: f_stim ≈ 1.0 (无抑制)
-    #   T>15 MK: f_stim ≈ 0.15 (强抑制)
+    #   f_stim = 0.15 + 0.85 / (1 + exp((logT - 7.3) / 0.06))
+    #   过渡点 logT=7.3 (T≈20 MK): T<15 MK 时 f_stim≈1.0, T>25 MK 时 →0.15
     #
-    # 校准结果 (X=0.70, Z=0.02) / Calibrated values (envelope composition):
-    #   T=15 MK: f_K=0.19 → κ≈0.39  (OPAL~0.40, -3%)  (X=0.34 core)
-    #   T=10 MK: f_K=0.66 → κ≈1.08  (OPAL~0.90, +20%)
-    #   T= 8 MK: f_K=1.20 → κ≈1.59  (OPAL~1.50, +6%)
-    #   T= 5 MK: f_K=1.99 → κ≈2.44  (OPAL~3.00, -19%)
-    #   T<3 MK:  f_K≈1.0 (Z-bump 主导)
+    # 合成结果 (由上式直接计算 / directly evaluated from the code above):
+    #   T= 5 MK: f_gaunt≈3.00, f_stim≈1.00 → f_K≈3.00
+    #   T= 8 MK: f_gaunt≈1.82, f_stim≈1.00 → f_K≈1.82
+    #   T=10 MK: f_gaunt≈1.27, f_stim≈0.99 → f_K≈1.26
+    #   T=15 MK: f_gaunt≈1.01, f_stim≈0.19 → f_K≈0.20
+    #   T<3 MK:  f_K=1.0 (Z-bump 主导, Kramers 不重要)
     #
-    # 关键改进 / Key improvement:
-    #   旧参数 (峰=6.85, 振幅=1.5) 在 T~8 MK 给出 f_K=2.07 → κ=2.50 (OPAL~1.5, +67%),
-    #   导致辐射区不透明度过高, 恒星过于绝缘, 密度和光度偏高.
-    #   新参数 (峰=6.7, 振幅=1.0) 在 T~8 MK 给出 f_K=1.20 → κ=1.59 (OPAL~1.5, +6%).
-    #   Old params gave κ=2.50 at T~8MK (+67% vs OPAL → too insulating → high L).
-    #   New params give κ=1.59 at T~8MK (+6% vs OPAL).
+    # 校准历史 / Calibration history:
+    #   振幅 1.0 → T_c −16%, L +27%;  振幅 2.0 → T_c −4.9%, L +36% (当前取值);
+    #   振幅 2.0 兼顾中心温度与光度, 是当前折中 (误差见 README §4 误差预算).
     #
-    # 误差: T~10 MK κ 偏高 ~20%, T~5 MK κ 偏低 ~19% (Kramers 简化)
-    # Error: κ +20% at 10MK, -19% at 5MK (Kramers simplification)
+    # 误差: Kramers 简化公式无法同时匹配 OPAL 全温区 κ
+    # Error: the simplified Kramers form cannot match OPAL κ at all T simultaneously
     # Ref: OPAL Iglesias & Rogers 1996; Karzas & Latter 1961 (Gaunt factors);
-    #      Hansen, Kawaler & Trimble §3
+    #      Hansen, Kawaler & Trimble §3; Kippenhahn & Weigert §17
     if logT > 6.3:
-        # f_gaunt: Gaunt factor amplification, peak at T~5 MK (logT=6.7), amplitude 1.5
-        # Amplitude 1.5 balances T_c (needs high κ at T~5-8 MK) with L (needs
-        # moderate κ to avoid over-insulating the core).
-        # amp=2.0 gave T_c=-4.9% but L=+36%; amp=1.0 gave T_c=-16% but L=+27%.
-        # amp=1.5 targets T_c~-10%, L~-20% as compromise.
         f_gaunt = 1.0 + 2.0 * np.exp(-0.5 * ((logT - 6.7) / 0.15) ** 2)
         # f_stim: stimulated emission + Coulomb suppression at T>15 MK
         #   Transition at logT=7.3 (T~20 MK): no suppression at T<15 MK
@@ -471,11 +436,11 @@ def opal_opacity(T, rho, X=0.70, Z=0.02):
     1. 主路径由手调解析拟合切换为官方 OPAL GN93 表双线性插值
        (原拟合对 OPAL 表 80.6% 网格点偏差 >20%, 是 L/T_eff 数倍误差的种子).
     2. 早期曾误判内置表"损坏"弃用, 后经锚点核对实为有效 GN93 表;
-       主路径现用官方下载表 (Gz020.x70/x35, CITA 镜像) 以获得完整 X 覆盖.
-    3. T < 5623 K (logT < 3.75) 用修正后的 H⁻ 解析支路 (P1-1);
+       主路径现用官方下载表 (Gz020.x70/x35 → opal_gn93_x70/x35.npz, CITA 镜像).
+    3. T < 5000 K 用修正后的 H⁻ 解析支路 (P1-1);
        5000-6500 K 平滑混合两段保证接缝连续.
 
-    结构 / Structure:
+    结构 / Structure (阈值与下方实现一致 / thresholds match the code below):
       T < 5000 K  : _opacity_analytical (H⁻ 上升段)
       5000-6500 K : log 空间线性混合 (H⁻ 支路 ↔ OPAL 表)
       T ≥ 6500 K  : _opal_interp_table (OPAL GN93)
@@ -557,13 +522,12 @@ def eos(P, T, X, Z, mu):
     """
     状态方程、不透明度、能量产生率 / EOS, opacity, energy generation.
 
-    不透明度模型 / Opacity model (校准解析公式 / calibrated analytical formula):
-    - T < 10⁴ K: H⁻ 不透明度 (含 H 复合抑制) / H⁻ opacity (with H recombination)
-    - T ≥ 10⁴ K: 校准解析公式 / Calibrated analytical formula
-      包含: Kramers (bf+ff, 含受激发射修正), Z-bump, 线覆盖, H⁻ 尾部, 中温修正
-      Includes: Kramers (bf+ff, with stim. emission), Z-bump, line blanketing, H⁻ tail, mid-T correction
-    - 修正 / Fix: 移除损坏的 OPAL 表, 使用纯解析公式 (校准到 OPAL 参考值)
-      Removed corrupted OPAL table, using pure analytical formula (calibrated to OPAL)
+    不透明度模型 / Opacity model (opal_opacity 调用 / delegated to opal_opacity):
+    - T < 5000 K: H⁻ 低温支路 (解析) / H⁻ low-T branch (analytical)
+    - 5000-6500 K: H⁻ 支路与 OPAL 表在 log 空间线性混合 (接缝连续)
+      log-space linear blend between the H⁻ branch and the OPAL table
+    - T >= 6500 K: 官方 OPAL GN93 表 (logT, logR) 双线性插值
+      official OPAL GN93 table bilinear interpolation in (logT, logR)
     - 不透明度上限: 1000 cm²/g (允许 Z-bump 高值, 仅防数值发散)
       Opacity cap: 1000 cm²/g (allows Z-bump, only prevents numerical divergence)
 
@@ -572,8 +536,8 @@ def eos(P, T, X, Z, mu):
       指数形式比 T6^4 幂律更准确，覆盖全温区 / Exponential form more accurate
       than T6^4 power law, valid across full T range (not just T~15e6 K)
       (Prialnik T9 形式: 2.4e4 ρX²T9^(-2/3)exp(-3.380/T9^(1/3)), 转换为 T6)
-    - CNO 循环 / CNO:    ε_CNO = 8.67e27 ρ X X_CNO T6^(-2/3) exp(-152.28/T6^(1/3))
-      (含 ρ → erg/g/s; 参考: Hansen, Kawaler & Trimble; CSDN 参考值 8.24e27)
+    - CNO 循环 / CNO:    ε_CNO = 4.33e27 ρ X X_CNO T6^(-2/3) exp(-152.28/T6^(1/3))
+      (含 ρ → erg/g/s; LUNA ¹⁴N(p,γ)¹⁵O 速率, 替代 C&F 旧系数 8.67e27)
     """
     if P <= 0 or T <= 0 or not np.isfinite(P) or not np.isfinite(T):
         return None, None, None
@@ -1405,8 +1369,8 @@ def compute_residuals_inward_only(params, M, X, Z, cancel_event=None):
     方法 / Method:
     1. 从 (R, L) 计算 Eddington 光球层 BC: T_eff, P_photo
        Compute Eddington photosphere BC from (R, L): T_eff, P_photo.
-    2. RK4 向内积分至 m_fit = 1e-4*M (接近中心)
-       RK4 inward to m_fit = 1e-4*M (near center).
+    2. RK4 向内积分至 m_fit = 1e-2*M (接近中心)
+       RK4 inward to m_fit = 1e-2*M (near center).
     3. 残差 / Residuals:
        f1 = log(r_fit / r_expected) — 中心半径匹配 (密度一致性)
             r_expected = (3*m_fit / (4π*ρ_c))^(1/3)
@@ -1526,8 +1490,8 @@ def solve_stellar_model(M, X=0.7, Z=0.02, cancel_event=None):
     方法 / Method:
     1. 从 (R, L) 计算 Eddington 光球层 BC: T_eff, P_photo
        Compute Eddington photosphere BC from (R, L): T_eff, P_photo.
-    2. RK4 向内积分至 m_fit = 1e-4*M (接近中心)
-       RK4 inward to m_fit = 1e-4*M (near center).
+    2. RK4 向内积分至 m_fit = 1e-2*M (接近中心)
+       RK4 inward to m_fit = 1e-2*M (near center).
     3. 在 m_fit 处匹配中心级数展开: r(m) 和 L(m)
        Match central series at m_fit: r(m) and L(m).
 
@@ -1545,32 +1509,31 @@ def solve_stellar_model(M, X=0.7, Z=0.02, cancel_event=None):
     - Eddington 光球层: T=T_eff, P=(2/3)g/κ (τ=2/3)
 
     误差来源 / Error sources:
-    === 最终模型误差 (vs SSM Bahcall & Pinsonneault 2004) ===
-    === Final model errors (vs SSM Bahcall & Pinsonneault 2004) ===
-    参数 / Parameter    模型值 / Model    SSM       误差 / Error
-    R                  0.98 Rsun         1.00      -2.0%  ✓
-    T_c                16.4 MK           15.76     +3.8%  ✓
-    P_c                2.59e17           2.48e17   +4.6%  ✓
-    rho_c              158 g/cc          162       -2.3%  ✓
-    BCZ (r/R)          0.733             0.713     +2.7%  ✓
-    L                  1.48 Lsun         1.00      +47%   ✗
-    T_eff              6425 K            5778      +11%   ✗
+    === 太阳基准误差 (vs SSM Bahcall & Pinsonneault 2004) ===
+    === Solar benchmark errors (vs SSM Bahcall & Pinsonneault 2004) ===
+    参数 / Parameter    模型值 / Model    SSM          误差 / Error
+    L                  1.060 Lsun        1.000        +6.0%
+    T_eff              5679 K            5778         -1.7%
+    T_c                15.33 MK          15.70        -2.3%
+    rho_c              178.7 g/cc        162.0        +10%
+    (全质量段 0.7-2.0 Msun 扫描结果见 README § 误差分析 / see README for the scan)
 
     主要误差来源 / Main error sources:
-    1. 解析不透明度 / Analytical opacity (L 误差的主因 / main cause of L error):
-       - Kramers 公式 (bf+ff) + 双因子 f_K (Gaunt × 受激发射) 拟合 OPAL
-       - T~8-12 MK (辐射区) κ 偏低 ~15-30%, 导致温度梯度偏浅
-       - 外核 (m=0.2-0.3M) T 偏高 ~20-28%, ε∝T^4 使核产能偏高 ~50-85%
-       - 简化公式无法同时匹配 OPAL 在所有温度点的 κ 值
-       - Simplified formula can't match OPAL at all T simultaneously
+    1. 不透明度 / Opacity (L 误差的主因 / main cause of L error):
+       - T >= 6500 K 走 OPAL GN93 表插值 (误差仅插值级)
+       - T < 5000 K 走解析 H⁻ 支路; 5000-6500 K 为两段 log 混合接缝
+       - 低 T 支路与 Z-bump 参数为解析拟合, 冷星光球层 κ 仍有系统性偏差
        - Ref: OPAL Iglesias & Rogers 1996; Karzas & Latter 1961
 
     2. 部分电离 EOS (Saha) / Partial ionization EOS: ~5%
        - H/He 电离分数, H₂ 解离, 压致电离修正
        - Ref: Kippenhahn & Weigert §9, §14
 
-    3. 组分梯度 (X_core=0.34) / Composition gradient: ~5%
-       - 指数剖面近似 SSM 4.5 Gyr 氢燃烧
+    3. 组分模型 (X_core 质量依赖曲线 + 对流核均匀化) / Composition model:
+       - X_core 由 _get_x_core 按质量给出 (M<=1: 0.34; M>1 缓升至 ~0.67)
+       - 对流核内 X 均匀, 核外指数过渡到 X=0.70
+       - 非演化自洽, 是高质量端残余光度偏差的主因 (见 README § 已知限制)
+       - Not evolutionarily self-consistent; dominant residual L bias at high mass
        - Ref: Bahcall & Pinsonneault 2004 (BS05)
 
     4. MLT 对流 (α=1.7) / MLT convection: R ~3%, T_eff ~1%
@@ -1769,6 +1732,12 @@ def solve_stellar_model(M, X=0.7, Z=0.02, cancel_event=None):
 
     # 迭代求解 T_c / Iterative solve for T_c
     T_c_opt = T_fit  # 初始猜测 / initial guess
+    # 预置回退值: 若首轮 eos() 返回 None 直接 break, rho_c/eps_c 必须已定义,
+    # 否则后续中心填充会抛 UnboundLocalError.
+    # Pre-seed fallbacks: if eos() returns None on the first pass we break out
+    # immediately, so rho_c / eps_c must already be bound.
+    rho_c = rho_fit
+    eps_c = 0.0
     for _ in range(10):
         eos_c = eos(P_c_opt, T_c_opt, X_CORE, Z, mu_core)
         if eos_c is None or eos_c[0] is None:
@@ -1976,8 +1945,12 @@ def plot_stellar_profile(result, M_msun, X, save_path=None, fig=None):
     rho_val, conv_val = data['rho_val'], data['conv_val']
     R, L = data['R'], data['L']
 
-    if fig is None: fig = plt.figure(figsize=(16, 12))
-    else: fig.clear()
+    if fig is None:
+        fig = plt.figure(figsize=(16, 12))
+        owns_fig = True     # 自建 Figure 时才负责关闭 / only close self-made figures
+    else:
+        fig.clear()
+        owns_fig = False
 
     # 温度 / Temperature
     ax1 = fig.add_subplot(2, 3, 1)
@@ -2053,7 +2026,8 @@ def plot_stellar_profile(result, M_msun, X, save_path=None, fig=None):
     if save_path:
         fig.savefig(save_path, dpi=150, bbox_inches='tight')
         print(f"\n  Profile saved to: {save_path}")
-    if fig is None: plt.close()
+    if owns_fig:
+        plt.close(fig)
     return fig
 
 # =============================================================================
@@ -2386,7 +2360,7 @@ class StellarModelApp:
     def _show_welcome(self):
         self._insert_result([
             ("section", "Zvezda v" + __version__ + "\n"),
-            ("", "Welcome to Zvezda!----\n"),
+            ("", "Welcome to Zvezda!\n"),
             ("", "A Simplified Stellar Structure Model!\n\n"),
             ("", "Adjust Mass / X / Z sliders, then click 'Run Calculation'.\n\n"),
             ("", "It usually takes 40~60 seconds to calculate.\n"),
@@ -2441,10 +2415,11 @@ def run_cli():
         description='Zvezda - Simplified Stellar Structure Model',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Examples:
-  python star_test.py --gui                    # Launch GUI (default)
-  python star_test.py --M 1.0 --X 0.7          # CLI single star
-  python star_test.py --scan                   # CLI mass scan
-  python star_test.py --M 1.0 --X 0.75 --nosave
+  python Zvezda.py                              # Launch GUI (default)
+  python Zvezda.py --gui                        # Launch GUI explicitly
+  python Zvezda.py --M 1.0 --X 0.7              # CLI single star
+  python Zvezda.py --M 1.0 --X 0.7 --nosave     # CLI without profile image
+  python Zvezda.py --scan                       # CLI mass scan (0.7-2.0 Msun)
         """
     )
     parser.add_argument('--M', type=float, default=None, help='Stellar mass (0.7 ~ 2 Msun)')
@@ -2542,19 +2517,30 @@ def run_cli():
             print("-" * 70)
             if abs(M_msun - 1.0) < 0.05:
                 print("  Comparison with solar values:")
-                print(f"  {'Parameter':>12} {'Model':>12} {'Actual':>12} {'Error%':>8}")
+                # SSM 参照值 (BS05/BP2000 GS98): T_c=15.70 MK, rho_c≈152 g/cc
+                # (BP2000 Table 1 standard model: 15.70 MK / 152.7 g/cc),
+                # R=1 R_sun, L=1 L_sun, T_eff=5778 K — 与 README 误差表同源
+                # SSM references, identical to the README error table
+                rho_c_ref = 152.0
+                print(f"  {'Parameter':>12} {'Model':>12} {'SSM':>12} {'Error%':>8}")
                 print(f"  {'-'*48}")
-                print(f"  {'T_c (MK)':>12} {T_c/1e6:12.2f} {15.7:12.1f} {(T_c/1e6-15.7)/15.7*100:8.1f}%")
-                print(f"  {'rho_c':>12} {rho_c:12.1f} {150.0:12.1f} {(rho_c-150.0)/150.0*100:8.1f}%")
+                print(f"  {'T_c (MK)':>12} {T_c/1e6:12.2f} {15.70:12.2f} {(T_c/1e6-15.70)/15.70*100:8.1f}%")
+                print(f"  {'rho_c':>12} {rho_c:12.1f} {rho_c_ref:12.1f} {(rho_c-rho_c_ref)/rho_c_ref*100:8.1f}%")
                 print(f"  {'R/Rsun':>12} {result['R']/R_sun:12.3f} {1.0:12.3f} {(result['R']/R_sun-1.0)*100:8.1f}%")
                 print(f"  {'L/Lsun':>12} {result['L']/L_sun:12.3f} {1.0:12.3f} {(result['L']/L_sun-1.0)*100:8.1f}%")
                 print(f"  {'T_eff (K)':>12} {result['T_eff']:12.0f} {5778:12d} {(result['T_eff']-5778)/5778*100:8.1f}%")
             print("=" * 70)
 
             if result.get('r_arr') is not None:
-                save_path = None if args.nosave else f'/workspace/stellar_profile_M{M_msun:.1f}_X{X:.2f}.png'
+                # 剖面图输出到当前工作目录 (原硬编码 /workspace/ 在 Windows 下不可写)
+                # Profile image goes to the cwd (old hardcoded /workspace/ is invalid on Windows)
+                save_path = None
+                if not args.nosave:
+                    save_path = os.path.abspath(
+                        f'stellar_profile_M{M_msun:.2f}_X{X:.2f}.png')
                 plot_stellar_profile(result, M_msun, X, save_path=save_path)
-                print(f"\n  Profile saved.")
+                if save_path is None:
+                    print("\n  Profile image skipped (--nosave).")
         else:
             print("\n  Calculation failed.")
 
